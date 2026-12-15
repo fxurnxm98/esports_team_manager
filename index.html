@@ -496,8 +496,7 @@
       <div class="nav-label">WORKSPACE</div>
       <nav id="navigation" aria-label="เมนูหลัก"></nav>
 
-      <div class="sidebar-note">
-        Node.js + Express + SQLite<br>
+      <div class="sidebar-note" id="sidebarNote">
         จัดการทีม ผู้เล่น อุปกรณ์<br>
         และการแข่งขันในระบบเดียว
       </div>
@@ -530,6 +529,10 @@
 
           <button class="btn" id="refreshButton" type="button">
             รีเฟรช
+          </button>
+
+          <button class="btn" id="resetDemoButton" type="button" hidden>
+            รีเซ็ตข้อมูลจำลอง
           </button>
 
           <span class="count" id="recordCount"></span>
@@ -571,6 +574,114 @@
 
   <script>
     const $ = selector => document.querySelector(selector);
+    const STORAGE_KEY = "nexus_gg_esports_db_v1";
+
+    const META_CONFIG = {
+      teams: {
+        title: "ทีม",
+        display: "name",
+        fields: [
+          { key: "name", label: "ชื่อทีม", type: "text", required: true },
+          { key: "region", label: "ประเทศ / ภูมิภาค", type: "text", required: true },
+          {
+            key: "founded_year",
+            label: "ปีก่อตั้ง (ค.ศ.)",
+            type: "number",
+            integer: true,
+            min: 1950,
+            max: 2100,
+            required: true
+          }
+        ]
+      },
+      players: {
+        title: "ผู้เล่น",
+        display: "gamer_tag",
+        fields: [
+          { key: "team_id", label: "ทีม", type: "select", ref: "teams", required: true },
+          { key: "gamer_tag", label: "ชื่อในเกม", type: "text", required: true },
+          {
+            key: "role",
+            label: "ตำแหน่ง",
+            type: "select",
+            options: ["Duelist", "Initiator", "Controller", "Sentinel", "Flex"],
+            required: true
+          },
+          {
+            key: "age",
+            label: "อายุ",
+            type: "number",
+            integer: true,
+            min: 13,
+            max: 80,
+            required: true
+          },
+          { key: "email", label: "อีเมล", type: "email", required: false }
+        ]
+      },
+      gear: {
+        title: "อุปกรณ์",
+        display: "name",
+        fields: [
+          { key: "asset_code", label: "รหัสอุปกรณ์", type: "text", required: true },
+          { key: "name", label: "ชื่ออุปกรณ์", type: "text", required: true },
+          { key: "player_id", label: "ผู้รับผิดชอบ", type: "select", ref: "players", required: false },
+          { key: "price", label: "ราคา (บาท)", type: "number", min: 0, required: true },
+          {
+            key: "status",
+            label: "สถานะ",
+            type: "select",
+            options: ["Available", "In use", "Repair"],
+            required: true
+          }
+        ]
+      },
+      tournaments: {
+        title: "รายการแข่งขัน",
+        display: "name",
+        fields: [
+          { key: "name", label: "ชื่อรายการ", type: "text", required: true },
+          { key: "game", label: "เกม", type: "text", required: true },
+          { key: "start_date", label: "วันเริ่มรายการ", type: "date", required: true },
+          { key: "prize_pool", label: "เงินรางวัล (บาท)", type: "number", min: 0, required: true }
+        ]
+      },
+      matches: {
+        title: "แมตช์แข่งขัน",
+        display: "id",
+        fields: [
+          { key: "tournament_id", label: "รายการแข่งขัน", type: "select", ref: "tournaments", required: true },
+          { key: "team_id", label: "ทีม A", type: "select", ref: "teams", required: true },
+          { key: "opponent_team_id", label: "ทีม B", type: "select", ref: "teams", required: true },
+          { key: "match_date", label: "วันที่แข่งขัน", type: "date", required: true },
+          {
+            key: "team_score",
+            label: "คะแนนทีม A",
+            type: "number",
+            integer: true,
+            min: 0,
+            max: 100,
+            required: true
+          },
+          {
+            key: "opponent_score",
+            label: "คะแนนทีม B",
+            type: "number",
+            integer: true,
+            min: 0,
+            max: 100,
+            required: true
+          },
+          {
+            key: "status",
+            label: "สถานะแมตช์",
+            type: "select",
+            options: ["Scheduled", "Live", "Completed"],
+            required: true
+          }
+        ]
+      }
+    };
 
     const state = {
       meta: {},
@@ -578,7 +689,8 @@
       dashboard: {},
       current: "dashboard",
       editingId: null,
-      toastTimer: null
+      toastTimer: null,
+      mode: "api" // "api" | "local"
     };
 
     const translations = {
@@ -589,6 +701,222 @@
       "In use": "กำลังใช้งาน",
       Repair: "ส่งซ่อม"
     };
+
+    function createSeedData() {
+      const teamNames = [
+        "Nova Phoenix",
+        "Cyber Wolves",
+        "Titan Force",
+        "Shadow Ravens",
+        "Pixel Knights",
+        "Thunder Fox",
+        "Frost Dragons",
+        "Solar Eagles",
+        "Neon Tigers",
+        "Quantum Sharks"
+      ];
+      const regions = ["Thailand", "Japan", "Korea", "Singapore", "Vietnam"];
+      const roles = ["Duelist", "Initiator", "Controller", "Sentinel", "Flex"];
+      const equipment = ["Gaming Mouse", "Mechanical Keyboard", "Gaming Headset", "240Hz Monitor"];
+
+      const teams = teamNames.map((name, idx) => ({
+        id: idx + 1,
+        name,
+        region: regions[idx % regions.length],
+        founded_year: 2016 + (idx % 9)
+      }));
+
+      const players = [];
+      let pId = 1;
+      for (let teamId = 1; teamId <= 10; teamId++) {
+        for (let pos = 0; pos < 5; pos++) {
+          const prefix = teamNames[teamId - 1].split(" ")[0];
+          players.push({
+            id: pId,
+            team_id: teamId,
+            gamer_tag: `${prefix}_${pos + 1}`,
+            role: roles[pos],
+            age: 18 + (pId % 10),
+            email: `player${pId}@example.com`
+          });
+          pId++;
+        }
+      }
+
+      const gear = [];
+      for (let i = 1; i <= 20; i++) {
+        const unassigned = i % 5 === 0;
+        gear.push({
+          id: i,
+          asset_code: `GEAR-${String(i).padStart(3, "0")}`,
+          name: equipment[(i - 1) % equipment.length],
+          player_id: unassigned ? null : i,
+          price: 1500 + i * 350,
+          status: unassigned ? "Available" : i % 7 === 0 ? "Repair" : "In use"
+        });
+      }
+
+      const tournaments = [];
+      for (let i = 1; i <= 10; i++) {
+        const month = String(i).padStart(2, "0");
+        tournaments.push({
+          id: i,
+          name: `Valorant Community Cup ${i}`,
+          game: "VALORANT",
+          start_date: `2026-${month}-10`,
+          prize_pool: 10000 * i
+        });
+      }
+
+      const matches = [];
+      for (let i = 1; i <= 15; i++) {
+        const tournamentId = ((i - 1) % 10) + 1;
+        const teamId = ((i - 1) % 10) + 1;
+        const opponentId = (teamId % 10) + 1;
+        const month = String(tournamentId).padStart(2, "0");
+        const status = i <= 10 ? "Completed" : i === 11 ? "Live" : "Scheduled";
+        matches.push({
+          id: i,
+          tournament_id: tournamentId,
+          team_id: teamId,
+          opponent_team_id: opponentId,
+          match_date: `2026-${month}-15`,
+          team_score: status === "Completed" ? 2 : status === "Live" ? 1 : 0,
+          opponent_score: status === "Completed" ? i % 2 : 0,
+          status
+        });
+      }
+
+      return { teams, players, gear, tournaments, matches };
+    }
+
+    function readLocalStore() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        const seeded = createSeedData();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+        return seeded;
+      }
+      return JSON.parse(raw);
+    }
+
+    function writeLocalStore(store) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    }
+
+    function buildLocalDashboard(store) {
+      const counts = {};
+      for (const key of Object.keys(META_CONFIG)) {
+        counts[key] = (store[key] || []).length;
+      }
+
+      const tMap = new Map(store.tournaments.map(x => [x.id, x]));
+      const teamMap = new Map(store.teams.map(x => [x.id, x]));
+
+      const recentMatches = [...store.matches]
+        .sort((a, b) => b.match_date.localeCompare(a.match_date) || b.id - a.id)
+        .slice(0, 8)
+        .map(m => ({
+          id: m.id,
+          match_date: m.match_date,
+          team_score: m.team_score,
+          opponent_score: m.opponent_score,
+          status: m.status,
+          tournament_name: tMap.get(m.tournament_id)?.name || `#${m.tournament_id}`,
+          team_name: teamMap.get(m.team_id)?.name || `#${m.team_id}`,
+          opponent_name: teamMap.get(m.opponent_team_id)?.name || `#${m.opponent_team_id}`
+        }));
+
+      const roster = store.teams
+        .map(t => ({
+          id: t.id,
+          name: t.name,
+          region: t.region,
+          player_count: store.players.filter(p => Number(p.team_id) === Number(t.id)).length
+        }))
+        .sort((a, b) => b.player_count - a.player_count || a.name.localeCompare(b.name));
+
+      const equipment = {
+        total_value: store.gear.reduce((sum, item) => sum + Number(item.price || 0), 0),
+        available: store.gear.filter(item => item.status === "Available").length
+      };
+
+      return { counts, recentMatches, roster, equipment };
+    }
+
+    function validateLocal(tableName, body, editingId = null) {
+      const config = META_CONFIG[tableName];
+      const store = readLocalStore();
+      const values = {};
+
+      for (const field of config.fields) {
+        let value = body[field.key];
+        if (typeof value === "string") value = value.trim();
+
+        if (value === "" || value === undefined || value === null) {
+          if (field.required) throw new Error(`กรุณากรอก ${field.label}`);
+          values[field.key] = null;
+          continue;
+        }
+
+        if (field.ref || field.type === "number") {
+          value = Number(value);
+          if (!Number.isFinite(value)) throw new Error(`${field.label} ต้องเป็นตัวเลขที่ถูกต้อง`);
+          if ((field.ref || field.integer) && !Number.isSafeInteger(value)) {
+            throw new Error(`${field.label} ต้องเป็นจำนวนเต็ม`);
+          }
+          if (field.min !== undefined && value < field.min) {
+            throw new Error(`${field.label} ต้องไม่น้อยกว่า ${field.min}`);
+          }
+          if (field.max !== undefined && value > field.max) {
+            throw new Error(`${field.label} ต้องไม่เกิน ${field.max}`);
+          }
+          if (field.ref) {
+            const exists = (store[field.ref] || []).some(r => Number(r.id) === value);
+            if (!exists) throw new Error(`ไม่พบข้อมูลอ้างอิงของ ${field.label}`);
+          }
+        } else {
+          value = String(value);
+          if (value.length > 150) throw new Error(`${field.label} ต้องไม่เกิน 150 ตัวอักษร`);
+          if (field.options && !field.options.includes(value)) {
+            throw new Error(`${field.label} ไม่อยู่ในตัวเลือกที่กำหนด`);
+          }
+          if (field.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+            throw new Error("รูปแบบอีเมลไม่ถูกต้อง");
+          }
+        }
+
+        values[field.key] = value;
+      }
+
+      if (tableName === "matches" && values.team_id === values.opponent_team_id) {
+        throw new Error("ทีม A และทีม B ต้องเป็นคนละทีม");
+      }
+      if (tableName === "gear" && values.status === "In use" && values.player_id === null) {
+        throw new Error("อุปกรณ์ที่กำลังใช้งานต้องระบุผู้รับผิดชอบ");
+      }
+
+      const list = store[tableName] || [];
+      const uniqueKeysByTable = {
+        teams: ["name"],
+        players: ["gamer_tag", "email"],
+        gear: ["asset_code"],
+        tournaments: ["name"],
+        matches: []
+      };
+
+      for (const uk of uniqueKeysByTable[tableName] || []) {
+        if (values[uk] === null) continue;
+        const dup = list.some(
+          row => Number(row.id) !== Number(editingId) && String(row[uk]).toLowerCase() === String(values[uk]).toLowerCase()
+        );
+        if (dup) {
+          throw new Error("ข้อมูลซ้ำ กรุณาตรวจสอบข้อมูลที่ไม่ซ้ำกัน");
+        }
+      }
+
+      return values;
+    }
 
     function escapeHTML(value) {
       return String(value ?? "").replace(/[&<>"']/g, character => ({
@@ -608,19 +936,83 @@
 
     function toast(message, isError = false) {
       const element = $("#toast");
-
       clearTimeout(state.toastTimer);
-
       element.textContent = message;
       element.classList.toggle("error", isError);
       element.hidden = false;
-
       state.toastTimer = setTimeout(() => {
         element.hidden = true;
       }, 6000);
     }
 
     async function api(url, options = {}) {
+      if (state.mode === "local") {
+        const store = readLocalStore();
+        if (url === "/api/meta") return META_CONFIG;
+        if (url === "/api/data") {
+          const sorted = {};
+          for (const k of Object.keys(META_CONFIG)) {
+            sorted[k] = [...(store[k] || [])].sort((a, b) => b.id - a.id);
+          }
+          return sorted;
+        }
+        if (url === "/api/dashboard") return buildLocalDashboard(store);
+
+        const matchCrud = url.match(/^\/api\/([a-z]+)(?:\/(\d+))?$/);
+        if (matchCrud) {
+          const [, tableName, rawId] = matchCrud;
+          const method = (options.method || "GET").toUpperCase();
+          const id = rawId ? Number(rawId) : null;
+          const body = options.body ? JSON.parse(options.body) : {};
+
+          if (method === "POST") {
+            const values = validateLocal(tableName, body, null);
+            const maxId = (store[tableName] || []).reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+            const newRow = { id: maxId + 1, ...values };
+            store[tableName].push(newRow);
+            writeLocalStore(store);
+            return { message: "เพิ่มข้อมูลสำเร็จ", id: newRow.id };
+          }
+
+          if (method === "PUT") {
+            const values = validateLocal(tableName, body, id);
+            const idx = store[tableName].findIndex(r => Number(r.id) === id);
+            if (idx === -1) throw new Error("ไม่พบข้อมูลที่ต้องการแก้ไข");
+            store[tableName][idx] = { id, ...values };
+            writeLocalStore(store);
+            return { message: "แก้ไขข้อมูลสำเร็จ" };
+          }
+
+          if (method === "DELETE") {
+            if (tableName === "teams") {
+              const hasPlayers = store.players.some(p => Number(p.team_id) === id);
+              const hasMatches = store.matches.some(m => Number(m.team_id) === id || Number(m.opponent_team_id) === id);
+              if (hasPlayers || hasMatches) {
+                throw new Error("ไม่สามารถลบทีมได้ เพราะมีผู้เล่นหรือแมตช์ที่อ้างอิงอยู่");
+              }
+            }
+            if (tableName === "players") {
+              const hasGear = store.gear.some(g => Number(g.player_id) === id);
+              if (hasGear) {
+                throw new Error("ไม่สามารถลบผู้เล่นได้ เพราะมีอุปกรณ์ที่อ้างอิงอยู่");
+              }
+            }
+            if (tableName === "tournaments") {
+              const hasMatches = store.matches.some(m => Number(m.tournament_id) === id);
+              if (hasMatches) {
+                throw new Error("ไม่สามารถลบรายการแข่งขันได้ เพราะมีแมตช์ที่อ้างอิงอยู่");
+              }
+            }
+
+            const before = store[tableName].length;
+            store[tableName] = store[tableName].filter(r => Number(r.id) !== id);
+            if (store[tableName].length === before) throw new Error("ไม่พบข้อมูลที่ต้องการลบ");
+            writeLocalStore(store);
+            return { message: "ลบข้อมูลสำเร็จ" };
+          }
+        }
+      }
+
       const response = await fetch(url, {
         ...options,
         headers: {
@@ -630,11 +1022,9 @@
       });
 
       const result = await response.json();
-
       if (!response.ok) {
         throw new Error(result.error || "ไม่สามารถดำเนินการได้");
       }
-
       return result;
     }
 
@@ -643,7 +1033,6 @@
         api("/api/data"),
         api("/api/dashboard")
       ]);
-
       state.data = data;
       state.dashboard = dashboard;
     }
@@ -795,29 +1184,18 @@
 
     function displayValue(field, row) {
       const value = row[field.key];
-
-      if (value === null || value === undefined) {
-        return "—";
-      }
+      if (value === null || value === undefined) return "—";
 
       if (field.ref) {
         const target = state.data[field.ref].find(
-          item => item.id === Number(value)
+          item => Number(item.id) === Number(value)
         );
-
         if (!target) return `#${value}`;
-
         return target[state.meta[field.ref].display];
       }
 
-      if (field.options) {
-        return translations[value] || value;
-      }
-
-      if (field.type === "number") {
-        return number(value);
-      }
-
+      if (field.options) return translations[value] || value;
+      if (field.type === "number") return number(value);
       return value;
     }
 
@@ -831,12 +1209,10 @@
           row.id,
           ...config.fields.map(field => displayValue(field, row))
         ].join(" ").toLowerCase();
-
         return searchable.includes(query);
       });
 
-      $("#recordCount").textContent =
-        `${rows.length} / ${allRows.length} รายการ`;
+      $("#recordCount").textContent = `${rows.length} / ${allRows.length} รายการ`;
 
       $("#dataTable").innerHTML = `
         <table>
@@ -864,19 +1240,10 @@
                 `).join("")}
 
                 <td>
-                  <button
-                    type="button"
-                    class="btn small"
-                    data-edit="${row.id}"
-                  >
+                  <button type="button" class="btn small" data-edit="${row.id}">
                     แก้ไข
                   </button>
-
-                  <button
-                    type="button"
-                    class="btn small danger"
-                    data-delete="${row.id}"
-                  >
+                  <button type="button" class="btn small danger" data-delete="${row.id}">
                     ลบ
                   </button>
                 </td>
@@ -895,9 +1262,9 @@
 
     function renderPage() {
       const isDashboard = state.current === "dashboard";
-
       $("#dashboard").hidden = !isDashboard;
       $("#management").hidden = isDashboard;
+      $("#resetDemoButton").hidden = state.mode !== "local";
 
       $("#pageTitle").textContent = isDashboard
         ? "Dashboard"
@@ -905,20 +1272,16 @@
 
       $("#pageSubtitle").textContent = isDashboard
         ? "ภาพรวมข้อมูลทีมอีสปอร์ตและการแข่งขัน"
-        : "เพิ่ม ค้นหา แก้ไข และลบข้อมูลที่บันทึกใน SQLite";
+        : state.mode === "local"
+          ? "เพิ่ม ค้นหา แก้ไข และลบข้อมูล (บันทึกใน Browser LocalStorage)"
+          : "เพิ่ม ค้นหา แก้ไข และลบข้อมูลที่บันทึกใน SQLite";
 
       document.querySelectorAll("[data-page]").forEach(button => {
-        button.classList.toggle(
-          "active",
-          button.dataset.page === state.current
-        );
+        button.classList.toggle("active", button.dataset.page === state.current);
       });
 
-      if (isDashboard) {
-        renderDashboard();
-      } else {
-        renderTable();
-      }
+      if (isDashboard) renderDashboard();
+      else renderTable();
     }
 
     function closeEditor() {
@@ -931,7 +1294,6 @@
       const value = row[field.key] ?? "";
       const required = field.required ? "required" : "";
       const id = `field-${field.key}`;
-
       let input;
 
       if (field.ref || field.options) {
@@ -950,7 +1312,6 @@
             <option value="">
               ${field.required ? "-- กรุณาเลือก --" : "-- ไม่ระบุ --"}
             </option>
-
             ${options.map(option => `
               <option
                 value="${escapeHTML(option.value)}"
@@ -984,7 +1345,6 @@
             ${escapeHTML(field.label)}
             ${field.required ? '<span class="required">*</span>' : ""}
           </label>
-
           ${input}
         </div>
       `;
@@ -994,7 +1354,7 @@
       const config = state.meta[state.current];
       const row = id === null
         ? {}
-        : state.data[state.current].find(item => item.id === id);
+        : state.data[state.current].find(item => Number(item.id) === Number(id));
 
       if (!row) {
         toast("ไม่พบข้อมูลที่ต้องการแก้ไข", true);
@@ -1002,25 +1362,16 @@
       }
 
       state.editingId = id;
-
-      $("#formTitle").textContent =
-        `${id === null ? "เพิ่ม" : "แก้ไข"}${config.title}`;
-
-      $("#formFields").innerHTML = config.fields
-        .map(field => createField(field, row))
-        .join("");
-
+      $("#formTitle").textContent = `${id === null ? "เพิ่ม" : "แก้ไข"}${config.title}`;
+      $("#formFields").innerHTML = config.fields.map(field => createField(field, row)).join("");
       $("#editor").hidden = false;
       $("#editor").scrollIntoView({ behavior: "smooth", block: "start" });
-
       $("#formFields").querySelector("input, select")?.focus();
     }
 
     $("#navigation").addEventListener("click", event => {
       const button = event.target.closest("[data-page]");
-
       if (!button) return;
-
       closeEditor();
       state.current = button.dataset.page;
       $("#search").value = "";
@@ -1028,7 +1379,6 @@
     });
 
     $("#search").addEventListener("input", renderTable);
-
     $("#addButton").addEventListener("click", () => openEditor());
     $("#cancelButton").addEventListener("click", closeEditor);
 
@@ -1043,19 +1393,21 @@
       }
     });
 
+    $("#resetDemoButton").addEventListener("click", async () => {
+      if (!confirm("รีเซ็ตข้อมูลจำลองกลับเป็นค่าเริ่มต้นใช่หรือไม่?")) return;
+      writeLocalStore(createSeedData());
+      await loadData();
+      closeEditor();
+      renderPage();
+      toast("รีเซ็ตข้อมูลจำลองเรียบร้อยแล้ว");
+    });
+
     $("#recordForm").addEventListener("submit", async event => {
       event.preventDefault();
-
       const tableName = state.current;
       const editingId = state.editingId;
-      const payload = Object.fromEntries(
-        new FormData(event.currentTarget).entries()
-      );
-
-      const url = editingId === null
-        ? `/api/${tableName}`
-        : `/api/${tableName}/${editingId}`;
-
+      const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+      const url = editingId === null ? `/api/${tableName}` : `/api/${tableName}/${editingId}`;
       const saveButton = $("#saveButton");
       saveButton.disabled = true;
 
@@ -1064,19 +1416,10 @@
           method: editingId === null ? "POST" : "PUT",
           body: JSON.stringify(payload)
         });
-
         closeEditor();
         toast(result.message);
-
-        try {
-          await loadData();
-          renderPage();
-        } catch (refreshError) {
-          toast(
-            "บันทึกสำเร็จ แต่โหลดข้อมูลล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ",
-            true
-          );
-        }
+        await loadData();
+        renderPage();
       } catch (error) {
         toast(error.message, true);
       } finally {
@@ -1092,33 +1435,19 @@
         openEditor(Number(editButton.dataset.edit));
         return;
       }
-
       if (!deleteButton) return;
 
       const id = Number(deleteButton.dataset.delete);
       const tableName = state.current;
-
       if (!confirm(`ยืนยันการลบข้อมูล #${id} ?`)) return;
 
       deleteButton.disabled = true;
-
       try {
-        const result = await api(`/api/${tableName}/${id}`, {
-          method: "DELETE"
-        });
-
+        const result = await api(`/api/${tableName}/${id}`, { method: "DELETE" });
         closeEditor();
         toast(result.message);
-
-        try {
-          await loadData();
-          renderPage();
-        } catch (refreshError) {
-          toast(
-            "ลบสำเร็จ แต่โหลดข้อมูลล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ",
-            true
-          );
-        }
+        await loadData();
+        renderPage();
       } catch (error) {
         toast(error.message, true);
       } finally {
@@ -1128,20 +1457,23 @@
 
     async function initialize() {
       try {
-        state.meta = await api("/api/meta");
-        await loadData();
-
-        renderNavigation();
-        renderPage();
-
+        const res = await fetch("/api/meta", { cache: "no-store" });
+        if (!res.ok) throw new Error("No backend API");
+        state.meta = await res.json();
+        state.mode = "api";
         $("#connectionStatus").textContent = "เชื่อมต่อฐานข้อมูลแล้ว";
-      } catch (error) {
-        $("#connectionStatus").textContent = "เชื่อมต่อไม่สำเร็จ";
-        $("#pageSubtitle").textContent =
-          "ตรวจสอบว่าเปิดเซิร์ฟเวอร์ด้วย npm start แล้ว";
-
-        toast(error.message, true);
+        $("#sidebarNote").innerHTML = "Node.js + Express + SQLite<br>จัดการทีม ผู้เล่น อุปกรณ์<br>และการแข่งขันในระบบเดียว";
+      } catch {
+        state.mode = "local";
+        state.meta = META_CONFIG;
+        readLocalStore();
+        $("#connectionStatus").textContent = "GitHub Pages (LocalStorage)";
+        $("#sidebarNote").innerHTML = "Static Browser Mode<br>บันทึกข้อมูลในเครื่อง (LocalStorage)<br>พร้อมข้อมูลจำลองตั้งต้น";
       }
+
+      await loadData();
+      renderNavigation();
+      renderPage();
     }
 
     initialize();
